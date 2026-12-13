@@ -1,26 +1,28 @@
+
 import os
 import time
+import logging
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-from anthropic import Anthropic
+from google import genai
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 32 * 1024
 
-CORS(
-    app,
-    resources={
-        r"/api/*": {
-            "origins": ["https://beka35301-star.github.io"]
-        }
+CORS(app, resources={
+    r"/api/*": {
+        "origins": ["https://beka35301-star.github.io"]
     }
-)
+})
 
-client = None
+logging.basicConfig(level=logging.INFO)
+
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 request_times = {}
 
 @app.get("/")
 def home():
-    return "O‘RGANISH AI SERVER ISHLAYAPTI!"
+    return "O'RGANISH GEMINI AI SERVER ISHLAYAPTI!"
 
 @app.get("/health")
 def health():
@@ -28,22 +30,20 @@ def health():
 
 @app.post("/api/generate")
 def generate():
-    global client
-
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
-        return jsonify({"error": "AI server kaliti sozlanmagan"}), 503
+        return jsonify({"error": "Gemini API kaliti sozlanmagan"}), 503
 
-    # Oddiy so‘rov cheklovi
     ip = request.remote_addr or "unknown"
     now = time.time()
+
     request_times[ip] = [
         t for t in request_times.get(ip, [])
         if now - t < 60
     ]
 
     if len(request_times[ip]) >= 10:
-        return jsonify({"error": "Biroz kuting va qayta urinib ko‘ring"}), 429
+        return jsonify({"error": "Bir daqiqa kutib qayta urinib ko'ring"}), 429
 
     request_times[ip].append(now)
 
@@ -56,7 +56,7 @@ def generate():
 
     try:
         count = int(data.get("count", 5))
-    except (TypeError, ValueError):
+    except (ValueError, TypeError):
         count = 5
 
     count = max(1, min(count, 20))
@@ -66,53 +66,48 @@ def generate():
 
     if task_type == "quiz":
         instruction = (
-            f"{count} ta test savoli tuzing. Har birida 4 ta "
-            "javob varianti (A, B, C, D) va bitta to‘g‘ri javob bo‘lsin. "
-            "Oxirida javoblar kalitini bering."
+            f"{count} ta test tuzing. Har bir savolda "
+            "A, B, C, D javoblari va bitta to'g'ri javob bo'lsin. "
+            "Oxirida javoblar kalitini yozing."
         )
     else:
         instruction = (
-            "Mavzuni sodda va tushunarli o‘rgatuvchi dars shaklida "
-            "tushuntiring. Misollar va qisqa xulosa qo‘shing."
+            "Mavzuni sodda va batafsil tushuntiring. "
+            "Misollar, mashqlar va xulosa qo'shing."
         )
 
     prompt = f"""
-Siz O‘RGANISH ta'lim platformasining yordamchi o‘qituvchisisiz.
+Siz O'RGANISH ta'lim platformasining AI o'qituvchisisiz.
 Fan: {subject}
 Mavzu: {topic}
 Sinf: {grade}
 
 {instruction}
 
-O‘zbek tilida, aniq va yoshga mos javob yozing.
+O'zbek tilida, tushunarli va yoshga mos javob bering.
 """
 
     try:
-        client = client or Anthropic(api_key=api_key)
-
-        response = client.messages.create(
-            model="claude-sonnet-5",
-            max_tokens=3000,
-            messages=[
-                {"role": "user", "content": prompt}
-            ]
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=MODEL,
+            contents=prompt
         )
 
-        answer = "\n".join(
-            block.text
-            for block in response.content
-            if block.type == "text"
-        )
+        answer = response.text or "Javob yaratilmadi."
 
-        return jsonify({"success": True, "result": answer})
+        return jsonify({
+            "success": True,
+            "result": answer
+        })
 
     except Exception:
-        app.logger.exception("Claude API xatosi")
+        app.logger.exception("Gemini API xatosi")
         return jsonify({
-            "error": "AI javob bera olmadi. Server sozlamalarini tekshiring."
+            "error": "Gemini bilan bog'lanishda xatolik yuz berdi."
         }), 502
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
+    port = int(os.getenv("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
